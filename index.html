@@ -484,6 +484,7 @@ function render(){
         <div class="n">${esc(w.naam||"Onbekende wijn")}</div>
         <div class="pr">${esc([w.producent,w.jaar].filter(Boolean).join(" · "))}</div>
         <div class="s">${flag(w.land)} ${esc([w.regio,w.land].filter(Boolean).join(", "))}</div>
+        ${w.laagst?.p&&w.list!=="gedronken"?`<div class="note" style="font-size:.8rem">💶 vanaf € ${esc(eur(w.laagst.p))}${w.laagst.winkel?" · "+esc(w.laagst.winkel):""}</div>`:""}
         ${(w.druiven||[]).length?`<span class="tag">🍇 ${esc(w.druiven.slice(0,2).join(", "))}</span>`:""}
         ${w.list==="kelder"?`<div class="row" style="flex-wrap:wrap;gap:5px;flex:none">${pillHTML(w)}<span class="pill">${aantalOf(w)}× in huis</span></div>`:""}
         <div class="bottom">${w.mijn?.score&&w.list!=="kelder"?`<span class="score"><i>★</i>${w.mijn.score}.0</span>`:w.list!=="gedronken"&&matchOf(w)?matchPill(matchOf(w)):`<span class="note">${w.list==="proberen"?"op je lijstje":w.list==="kelder"?"":"nog geen score"}</span>`}<span class="ar">${aromaIcons(w)}</span></div>
@@ -1051,7 +1052,7 @@ $("#saveBtn").onclick = async () => {
   const w = {
     id: draftId, list:$("#f_list").value, ...formFields(),
     ...($("#f_list").value==="kelder" ? {aantal: Math.max(1, parseInt($("#f_aantal").value)||1)} : {}),
-    photos:[...photos], info: learn || editing?.info || null, ...(editing?.proef?{proef:editing.proef}:{}),
+    photos:[...photos], info: learn || editing?.info || null, ...(editing?.proef?{proef:editing.proef}:{}), ...(editing?.laagst?{laagst:editing.laagst}:{}),
     mijn:{ datum:$("#f_datum").value, waar:$("#f_waar").value.trim(), prijs:$("#f_prijs").value.trim(), score:rating, notitie:$("#f_notitie").value.trim() },
     createdAt: editing?.createdAt || Date.now(), updatedAt: Date.now()
   };
@@ -1096,6 +1097,7 @@ function showDetail(w, keep){
         <p class="note">${esc([m.datum?new Date(m.datum).toLocaleDateString("nl-NL",{day:"numeric",month:"long",year:"numeric"}):"",m.waar,m.prijs?("€ "+m.prijs.replace(/^€\s*/,"")):""].filter(Boolean).join(" · "))}</p>
         ${m.notitie?`<p>${esc(m.notitie).replace(/\n/g,"<br>")}</p>`:`<p class="note">Nog geen proefnotitie.</p>`}
       </div>`}
+      ${prijsHTML(w)}
       ${proefHTML(w)}
       ${i ? `
       ${i.quiz?.length?`<div class="sec"><h3>🧠 Test jezelf eerst</h3>
@@ -1130,7 +1132,7 @@ function showDetail(w, keep){
   const rf=$("#refreshInfo"); if(rf) rf.onclick=()=>{ startInfo(w.id, w).catch(e=>{ const s=document.createElement("div"); s.className="status show err"; s.innerHTML=gemErr(e); rf.after(s); }); showDetail(w,true); };
   const vb=$("#vintBtn"); if(vb) vb.onclick=()=>startVintage(w).catch(e=>{ const s=document.createElement("div"); s.className="status show err"; s.innerHTML=gemErr(e); ($("#vintBtn")||$("#detail")).after(s); });
   $("#delBtn").onclick=()=>$("#confirm").classList.add("open");
-  bindKelDetail(w); bindProef(w);
+  bindKelDetail(w); bindProef(w); bindPrijs(w);
   $("#shareBtn").onclick=()=>shareWine(w);
   const mv=$("#moveBtn"); if(mv) mv.onclick=()=>{ sheet.classList.remove("open"); openForm({...w, list:"gedronken", mijn:{...(w.mijn||{}), datum:new Date().toISOString().slice(0,10)}}); };
   sheet.classList.add("open"); sheet.scrollTop = keep ? y : 0;
@@ -1145,6 +1147,32 @@ $("#editBtn").onclick=()=>{ if(current){ $("#detailSheet").classList.remove("ope
 $("#cNo").onclick=()=>$("#confirm").classList.remove("open");
 $("#cYes").onclick=async()=>{ $("#confirm").classList.remove("open"); if(!current) return;
   await dbDel(current.id); current=null; $("#detailSheet").classList.remove("open"); await reload(); };
+
+/* ---------- prijs zoeken (links naar prijsvergelijkers; geen server nodig) ---------- */
+const eur = v => Number(String(v).replace(",",".")).toFixed(2).replace(".",",");
+function prijsQuery(w){ return [w.producent && !(w.naam||"").toLowerCase().includes(w.producent.toLowerCase()) ? w.producent : "", w.naam, w.jaar].filter(Boolean).join(" ").trim(); }
+function prijsHTML(w){
+  const q=encodeURIComponent(prijsQuery(w)||"wijn"), L=w.laagst;
+  const links=[["Wine-Searcher",`https://www.wine-searcher.com/find/${(prijsQuery({...w,jaar:""})||"wijn").toLowerCase().split(/\s+/).map(encodeURIComponent).join("+")}/${/^\d{4}$/.test(String(w.jaar||""))?w.jaar:1}/netherlands`],
+    ["Vivino",`https://www.vivino.com/search/wines?q=${q}`],["Google Shopping",`https://www.google.com/search?tbm=shop&gl=nl&hl=nl&q=${q}`]];
+  return `<div class="sec"><h3>💶 Prijs</h3>
+    ${L?.p?`<p><b style="font-family:var(--serif);font-size:1.4rem;font-weight:500">€ ${esc(eur(L.p))}</b> <span class="note">laagste gevonden${L.winkel?" bij "+esc(L.winkel):""}${L.datum?" · "+new Date(L.datum).toLocaleDateString("nl-NL",{day:"numeric",month:"short",year:"numeric"}):""}</span></p>`:`<p class="note">Zoek de actuele prijs op; naam${w.jaar?" en jaar":""} staan al ingevuld.</p>`}
+    <div class="row" style="flex-wrap:wrap;gap:6px">${links.map(l=>`<a class="btn ghost" style="flex:1 1 30%;text-decoration:none;text-align:center;padding:10px 8px;font-size:.88rem" href="${l[1]}" target="_blank" rel="noopener">${l[0]} ↗</a>`).join("")}</div>
+    <div class="row" style="margin-top:10px;gap:8px;align-items:flex-end">
+      <div style="flex:0 0 96px"><label>Laagste €</label><input id="lpP" inputmode="decimal" placeholder="12,95" value="${L?.p?esc(eur(L.p)):""}"></div>
+      <div style="flex:1"><label>Winkel</label><input id="lpW" placeholder="bijv. Gall & Gall" value="${esc(L?.winkel||"")}"></div>
+    </div>
+    <div class="row" style="margin-top:8px"><button class="btn p" id="lpSave">Prijs opslaan</button>${L?.p?`<button class="btn ghost" id="lpDel">Wissen</button>`:""}</div>
+    <div class="status" id="lpStatus"></div></div>`;
+}
+function bindPrijs(w){
+  const sv=$("#lpSave"); if(!sv) return;
+  sv.onclick=async()=>{ const raw=$("#lpP").value.trim().replace(/[€\s]/g,"").replace(",","."); const p=Number(raw);
+    if(!raw||!isFinite(p)||p<=0||p>100000) return status("#lpStatus","Vul een geldige prijs in, bijv. 12,95.",true);
+    const cur=await dbGet(w.id)||w; cur.laagst={p:Math.round(p*100)/100,winkel:$("#lpW").value.trim(),datum:new Date().toISOString().slice(0,10)}; cur.updatedAt=Date.now();
+    await dbPut(cur); await reload(); showDetail(wines.find(x=>x.id===w.id)||cur,true); toast("Prijs opgeslagen"); };
+  const dl=$("#lpDel"); if(dl) dl.onclick=async()=>{ const cur=await dbGet(w.id)||w; delete cur.laagst; cur.updatedAt=Date.now(); await dbPut(cur); await reload(); showDetail(wines.find(x=>x.id===w.id)||cur,true); };
+}
 
 /* ---------- proefformulier ---------- */
 const PFK={

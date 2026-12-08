@@ -1052,7 +1052,7 @@ $("#saveBtn").onclick = async () => {
   const w = {
     id: draftId, list:$("#f_list").value, ...formFields(),
     ...($("#f_list").value==="kelder" ? {aantal: Math.max(1, parseInt($("#f_aantal").value)||1)} : {}),
-    photos:[...photos], info: learn || editing?.info || null, ...(editing?.proef?{proef:editing.proef}:{}), ...(editing?.laagst?{laagst:editing.laagst}:{}),
+    photos:[...photos], info: learn || editing?.info || null, ...(editing?.proef?{proef:editing.proef}:{}), ...(editing?.laagst?{laagst:editing.laagst}:{}), ...(editing?.recensie?{recensie:editing.recensie}:{}),
     mijn:{ datum:$("#f_datum").value, waar:$("#f_waar").value.trim(), prijs:$("#f_prijs").value.trim(), score:rating, notitie:$("#f_notitie").value.trim() },
     createdAt: editing?.createdAt || Date.now(), updatedAt: Date.now()
   };
@@ -1098,6 +1098,7 @@ function showDetail(w, keep){
         ${m.notitie?`<p>${esc(m.notitie).replace(/\n/g,"<br>")}</p>`:`<p class="note">Nog geen proefnotitie.</p>`}
       </div>`}
       ${prijsHTML(w)}
+      ${recHTML(w)}
       ${proefHTML(w)}
       ${i ? `
       ${i.quiz?.length?`<div class="sec"><h3>🧠 Test jezelf eerst</h3>
@@ -1132,7 +1133,7 @@ function showDetail(w, keep){
   const rf=$("#refreshInfo"); if(rf) rf.onclick=()=>{ startInfo(w.id, w).catch(e=>{ const s=document.createElement("div"); s.className="status show err"; s.innerHTML=gemErr(e); rf.after(s); }); showDetail(w,true); };
   const vb=$("#vintBtn"); if(vb) vb.onclick=()=>startVintage(w).catch(e=>{ const s=document.createElement("div"); s.className="status show err"; s.innerHTML=gemErr(e); ($("#vintBtn")||$("#detail")).after(s); });
   $("#delBtn").onclick=()=>$("#confirm").classList.add("open");
-  bindKelDetail(w); bindProef(w); bindPrijs(w);
+  bindKelDetail(w); bindProef(w); bindPrijs(w); bindRec(w);
   $("#shareBtn").onclick=()=>shareWine(w);
   const mv=$("#moveBtn"); if(mv) mv.onclick=()=>{ sheet.classList.remove("open"); openForm({...w, list:"gedronken", mijn:{...(w.mijn||{}), datum:new Date().toISOString().slice(0,10)}}); };
   sheet.classList.add("open"); sheet.scrollTop = keep ? y : 0;
@@ -1172,6 +1173,46 @@ function bindPrijs(w){
     const cur=await dbGet(w.id)||w; cur.laagst={p:Math.round(p*100)/100,winkel:$("#lpW").value.trim(),datum:new Date().toISOString().slice(0,10)}; cur.updatedAt=Date.now();
     await dbPut(cur); await reload(); showDetail(wines.find(x=>x.id===w.id)||cur,true); toast("Prijs opgeslagen"); };
   const dl=$("#lpDel"); if(dl) dl.onclick=async()=>{ const cur=await dbGet(w.id)||w; delete cur.laagst; cur.updatedAt=Date.now(); await dbPut(cur); await reload(); showDetail(wines.find(x=>x.id===w.id)||cur,true); };
+}
+
+/* ---------- wat anderen zeggen (AI-samenvatting met betrouwbaarheidslabel + links naar echte recensies) ---------- */
+const RECNIV={wijn:"over deze wijn",producent:"over deze producent in het algemeen",gebied:"over wijnen uit dit gebied in het algemeen"};
+function recHTML(w){
+  const q=encodeURIComponent(prijsQuery(w)||"wijn"), R=w.recensie;
+  const ws=`https://www.wine-searcher.com/find/${(prijsQuery({...w,jaar:""})||"wijn").toLowerCase().split(/\s+/).map(encodeURIComponent).join("+")}/${/^\d{4}$/.test(String(w.jaar||""))?w.jaar:1}/netherlands`;
+  const links=`<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:10px"><a class="btn ghost" style="flex:1;text-decoration:none;text-align:center;padding:10px 8px;font-size:.88rem" href="https://www.vivino.com/search/wines?q=${q}" target="_blank" rel="noopener">Recensies op Vivino ↗</a><a class="btn ghost" style="flex:1;text-decoration:none;text-align:center;padding:10px 8px;font-size:.88rem" href="${ws}" target="_blank" rel="noopener">Critici op Wine-Searcher ↗</a></div>`;
+  let body;
+  if(R&&R.onbekend) body=`<p class="note">Gemini kent deze wijn niet goed genoeg om eerlijk te zeggen wat anderen ervan vinden. Bekijk de echte recensies via de knoppen.</p>`;
+  else if(R) body=`<p class="note" style="margin-bottom:6px"><span class="pill">${R.zeker==="hoog"?"Betrouwbaar: hoog":R.zeker==="midden"?"Betrouwbaar: redelijk":"Betrouwbaar: laag"}</span> ${esc(RECNIV[R.niveau]||"")}</p>
+    <p>${esc(R.tekst)}</p>
+    ${R.plus?.length?`<p class="note" style="margin:6px 0 2px">Vaak geprezen</p><div class="chips">${R.plus.map(x=>`<span class="pill">👍 ${esc(x)}</span>`).join("")}</div>`:""}
+    ${R.min?.length?`<p class="note" style="margin:8px 0 2px">Vaak genoemd als minpunt</p><div class="chips">${R.min.map(x=>`<span class="pill">👎 ${esc(x)}</span>`).join("")}</div>`:""}
+    <p class="note" style="margin-top:8px">AI-samenvatting uit algemene kennis, ${R.datum?"gemaakt "+new Date(R.datum).toLocaleDateString("nl-NL",{day:"numeric",month:"short"})+", ":""}geen echte recensies of scores. Controleer het via de knoppen.</p>`;
+  else body=`<p class="note">Laat Gemini samenvatten wat er meestal over deze wijn wordt gezegd, of bekijk de echte recensies.</p>`;
+  return `<div class="sec"><h3>⭐ Wat anderen zeggen</h3>${body}
+    ${getKey()?`<button class="btn ${R?"ghost":"p"}" id="recBtn" style="margin-top:8px">${R?"Opnieuw samenvatten":"✨ Samenvatting ophalen"}</button>`:""}
+    <div class="status" id="recStatus"></div>${links}</div>`;
+}
+function bindRec(w){
+  const b=$("#recBtn"); if(!b) return;
+  b.onclick=async()=>{ b.disabled=true; status("#recStatus",'<span class="spin"></span>Gemini denkt na…');
+    try{
+      const r=await gemini(`Je bent een eerlijke, voorzichtige wijnkenner. Vat in het Nederlands samen wat wijnliefhebbers en critici in het algemeen over deze wijn zeggen.
+Wijn: ${JSON.stringify({naam:w.naam,producent:w.producent,jaar:w.jaar,land:w.land,regio:w.regio,appellatie:w.appellatie,type:w.type,druiven:w.druiven})}
+REGELS voor betrouwbaarheid:
+- Gebruik alleen wat je met redelijke zekerheid weet. Verzin NOOIT scores, punten, sterren, prijzen, citaten, namen van critici of aantallen recensies.
+- Ken je deze specifieke wijn niet goed? Val dan terug op wat je wél weet over de producent ("niveau":"producent") of anders over het gebied/de stijl ("niveau":"gebied"), en zeg dat in de tekst.
+- Ken je ook dat niet goed genoeg: geef {"onbekend":true}.
+- "zeker": "hoog" alleen als dit een bekende, veel besproken wijn is; "midden" bij redelijke kennis; "laag" als je twijfelt.
+- Jaargang: noem alleen iets over het jaar als je dat echt weet.
+Geef alleen JSON: {"onbekend":false,"niveau":"wijn|producent|gebied","zeker":"hoog|midden|laag","tekst":"2 tot 4 zinnen","plus":["max 4 korte punten"],"min":["max 3 korte punten"]}`,[],60000);
+      const ok=r&&typeof r==="object", rec=ok&&r.onbekend?{onbekend:true}:{niveau:["wijn","producent","gebied"].includes(r?.niveau)?r.niveau:"gebied",zeker:["hoog","midden","laag"].includes(r?.zeker)?r.zeker:"laag",
+        tekst:(String(r?.tekst||"").match(/[^.!?]+[.!?]*/g)||[]).filter(z=>!/\d{2,3}\s*(\/\s*100|punten|punt|points|pts)|\d(,\d)?\s*(sterren|★)/i.test(z)).join("").trim(),plus:(r?.plus||[]).map(String).slice(0,4),min:(r?.min||[]).map(String).slice(0,3)};
+      if(!rec.onbekend&&!rec.tekst) throw new Error("Geen bruikbaar antwoord");
+      rec.datum=new Date().toISOString().slice(0,10);
+      const cur=await dbGet(w.id)||w; cur.recensie=rec; cur.updatedAt=Date.now(); await dbPut(cur); await reload(); showDetail(wines.find(x=>x.id===w.id)||cur,true);
+    }catch(e){ status("#recStatus",gemErr(e),true); b.disabled=false; }
+  };
 }
 
 /* ---------- proefformulier ---------- */
